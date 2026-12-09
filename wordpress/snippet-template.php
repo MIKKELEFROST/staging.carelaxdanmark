@@ -31,6 +31,25 @@ if ( ! defined( 'CARELAX_RYGTJEK_LOADED' ) ) {
 		define( 'CARELAX_RYGTJEK_ADS_CONVERSION', 'AW-623792239/yQ-oCIjJxccZEO-guakC' );
 	}
 
+	// Meta Conversions API fra serveren ved en booking: Lead + CompleteRegistration med hashet telefon,
+	// navn og postnummer, så Meta kan matche bookingen til en person (Event Match Quality).
+	// Browseren sender de samme hændelser med samme event-ID, så Meta tæller hver booking én gang.
+	// Adgangsnøglen hentes fra pluginnet "Official Facebook Pixel", eller sættes med
+	// define( 'CARELAX_RYGTJEK_META_TOKEN', '…' ); i wp-config.php. Sæt CARELAX_RYGTJEK_META_PIXEL til '' for at slå det fra.
+	if ( ! defined( 'CARELAX_RYGTJEK_META_PIXEL' ) ) {
+		define( 'CARELAX_RYGTJEK_META_PIXEL', '851529825195919' );
+	}
+	if ( ! defined( 'CARELAX_RYGTJEK_META_TOKEN' ) ) {
+		define( 'CARELAX_RYGTJEK_META_TOKEN', '/*__META_TOKEN__*/' );
+	}
+	if ( ! defined( 'CARELAX_RYGTJEK_META_TEST_CODE' ) ) {
+		// Fx 'TEST12345' fra Events Manager → Test hændelser. Tom i drift.
+		define( 'CARELAX_RYGTJEK_META_TEST_CODE', '' );
+	}
+	if ( ! defined( 'CARELAX_RYGTJEK_META_API' ) ) {
+		define( 'CARELAX_RYGTJEK_META_API', 'v22.0' );
+	}
+
 	// 1) Vis skabelonen i rullemenuen for sider
 	add_filter( 'theme_page_templates', function ( $templates ) {
 		$templates[ CARELAX_RYGTJEK_TEMPLATE ] = 'Rygtjek landingpage (ny)';
@@ -221,6 +240,97 @@ if ( ! defined( 'CARELAX_RYGTJEK_LOADED' ) ) {
 		}
 	}
 
+	if ( ! function_exists( 'carelax_rygtjek_meta_token' ) ) {
+		// Nøglen fra wp-config/build, ellers fra pluginnet "Official Facebook Pixel" (gamle og nye versioner).
+		function carelax_rygtjek_meta_token() {
+			if ( CARELAX_RYGTJEK_META_TOKEN ) {
+				return CARELAX_RYGTJEK_META_TOKEN;
+			}
+			$cfg = get_option( 'facebook_config' );
+			if ( is_array( $cfg ) && ! empty( $cfg['access_token'] ) ) {
+				return (string) $cfg['access_token'];
+			}
+			$tok = get_option( 'facebook_access_token' );
+			return is_string( $tok ) ? $tok : '';
+		}
+	}
+
+	if ( ! function_exists( 'carelax_rygtjek_meta_user' ) ) {
+		// user_data til Conversions API. Personoplysninger hashes med SHA-256 som Meta kræver.
+		function carelax_rygtjek_meta_user( $navn, $tlf, $post, $side ) {
+			$h     = function ( $v ) {
+				return hash( 'sha256', $v );
+			};
+			$dele  = preg_split( '/\s+/u', mb_strtolower( trim( $navn ), 'UTF-8' ) );
+			$dele  = array_values( array_filter( array_map( function ( $d ) {
+				return trim( $d, " .,-'\"" );
+			}, $dele ), 'strlen' ) );
+			$ph    = '45' . $tlf;
+			$user  = array(
+				'ph'          => array( $h( $ph ) ),
+				'zp'          => array( $h( $post ) ),
+				'country'     => array( $h( 'dk' ) ),
+				'external_id' => array( $h( $ph ) ),
+			);
+			if ( $dele ) {
+				$user['fn'] = array( $h( $dele[0] ) );
+			}
+			if ( count( $dele ) > 1 ) {
+				$user['ln'] = array( $h( end( $dele ) ) );
+			}
+			if ( ! empty( $_SERVER['REMOTE_ADDR'] ) ) {
+				$user['client_ip_address'] = (string) $_SERVER['REMOTE_ADDR'];
+			}
+			if ( ! empty( $_SERVER['HTTP_USER_AGENT'] ) ) {
+				$user['client_user_agent'] = mb_substr( (string) $_SERVER['HTTP_USER_AGENT'], 0, 500 );
+			}
+			if ( ! empty( $_COOKIE['_fbp'] ) && preg_match( '/^fb\.\d\.\d+\.\d+$/', (string) $_COOKIE['_fbp'] ) ) {
+				$user['fbp'] = (string) $_COOKIE['_fbp'];
+			}
+			if ( ! empty( $_COOKIE['_fbc'] ) && preg_match( '/^fb\.\d\.\d+\.[A-Za-z0-9_\-]+$/', (string) $_COOKIE['_fbc'] ) ) {
+				$user['fbc'] = (string) $_COOKIE['_fbc'];
+			} else {
+				$q = array();
+				wp_parse_str( (string) wp_parse_url( $side, PHP_URL_QUERY ), $q );
+				if ( ! empty( $q['fbclid'] ) && is_string( $q['fbclid'] ) && preg_match( '/^[A-Za-z0-9_\-]{10,500}$/', $q['fbclid'] ) ) {
+					$user['fbc'] = 'fb.1.' . (int) round( microtime( true ) * 1000 ) . '.' . $q['fbclid'];
+				}
+			}
+			return $user;
+		}
+	}
+
+	if ( ! function_exists( 'carelax_rygtjek_meta_capi' ) ) {
+		// Sender Lead + CompleteRegistration til Conversions API. $ids er event-ID'erne, som browseren også bruger.
+		// Fejl ignoreres: bookingen er allerede gemt, og browserens hændelser er sendt.
+		function carelax_rygtjek_meta_capi( $ids, $user, $side ) {
+			$token = carelax_rygtjek_meta_token();
+			if ( ! CARELAX_RYGTJEK_META_PIXEL || ! $token || ! $ids ) {
+				return;
+			}
+			$events = array();
+			foreach ( $ids as $name => $id ) {
+				$events[] = array(
+					'event_name'       => $name,
+					'event_time'       => time(),
+					'event_id'         => $id,
+					'action_source'    => 'website',
+					'event_source_url' => $side ? $side : home_url( '/' ),
+					'user_data'        => $user,
+				);
+			}
+			$body = array( 'data' => $events, 'access_token' => $token );
+			if ( CARELAX_RYGTJEK_META_TEST_CODE ) {
+				$body['test_event_code'] = CARELAX_RYGTJEK_META_TEST_CODE;
+			}
+			wp_remote_post( 'https://graph.facebook.com/' . CARELAX_RYGTJEK_META_API . '/' . rawurlencode( CARELAX_RYGTJEK_META_PIXEL ) . '/events', array(
+				'timeout' => 10,
+				'headers' => array( 'Content-Type' => 'application/json' ),
+				'body'    => wp_json_encode( $body ),
+			) );
+		}
+	}
+
 	if ( ! function_exists( 'carelax_rygtjek_finish_request' ) ) {
 		// Afslut svaret til browseren, så resten (Make-kaldet) kører i baggrunden.
 		function carelax_rygtjek_finish_request() {
@@ -327,7 +437,20 @@ if ( ! defined( 'CARELAX_RYGTJEK_LOADED' ) ) {
 			if ( ! $sent ) {
 				return new WP_REST_Response( array( 'ok' => false, 'error' => 'mail' ), 500 );
 			}
-			return new WP_REST_Response( array( 'ok' => true, 'lead' => 'booking' === $type ? $lead : '' ), 200 );
+
+			// Meta Conversions API (kun ved trin 1). Browseren får event-ID'erne med i svaret og sender
+			// de samme hændelser med samme ID, så Meta fjerner dubletten.
+			$meta = array();
+			if ( 'booking' === $type && CARELAX_RYGTJEK_META_PIXEL ) {
+				$base = 'rygtjek_' . wp_generate_password( 16, false );
+				$meta = array( 'Lead' => $base . '_lead', 'CompleteRegistration' => $base . '_cr' );
+				$user = carelax_rygtjek_meta_user( $navn, $tlf, $post, $side );
+				add_action( 'shutdown', function () use ( $meta, $user, $side ) {
+					carelax_rygtjek_finish_request();
+					carelax_rygtjek_meta_capi( $meta, $user, $side );
+				}, 101 );
+			}
+			return new WP_REST_Response( array( 'ok' => true, 'lead' => 'booking' === $type ? $lead : '', 'meta' => $meta ), 200 );
 		}
 	}
 

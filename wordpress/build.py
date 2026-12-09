@@ -51,13 +51,13 @@ def write(name, text):
 # Ryd op i dist, men behold filer, der ikke bygges her (fx rygtjek-medier.zip).
 shutil.rmtree(MEDIA, ignore_errors=True)
 os.makedirs(MEDIA)
-write('carelax-rygtjek-snippet.php', with_secrets(out, {'MAKE_URL': '', 'MAKE_KEY': ''}))
+write('carelax-rygtjek-snippet.php', with_secrets(out, {'MAKE_URL': '', 'MAKE_KEY': '', 'META_TOKEN': ''}))
 secrets_file = os.path.join(ROOT, 'wordpress', 'secrets.local.json')
 local = os.path.join(DIST, 'carelax-rygtjek-snippet.local.php')
 if os.path.exists(secrets_file):
     with open(secrets_file, encoding='utf-8') as f:
         s = json.load(f)
-    write('carelax-rygtjek-snippet.local.php', with_secrets(out, {'MAKE_URL': s['make_url'], 'MAKE_KEY': s['make_key']}))
+    write('carelax-rygtjek-snippet.local.php', with_secrets(out, {'MAKE_URL': s['make_url'], 'MAKE_KEY': s['make_key'], 'META_TOKEN': s.get('meta_token', '')}))
 elif os.path.exists(local):
     os.remove(local)
 

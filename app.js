@@ -161,16 +161,22 @@
 
   // Konverteringer, når en booking er sendt. Id'erne kommer fra WordPress-kodestykket
   // (window.CARELAX_RYGTJEK.tracking); uden dem (fx Vercel-demoen) sendes intet.
-  function trackBooking() {
+  // eventIds kommer fra serverens svar. Serveren sender de samme hændelser til Metas Conversions API
+  // med hashet telefon, navn og postnummer, og det fælles event-ID gør, at Meta kun tæller dem én gang.
+  function trackBooking(eventIds) {
     var t = window.CARELAX_RYGTJEK && window.CARELAX_RYGTJEK.tracking;
     if (!t) return;
+    eventIds = eventIds || {};
     try {
       window.dataLayer = window.dataLayer || [];
       window.dataLayer.push({ event: 'rygtjek_lead', rygtjek_symptomer: symSel.length });
       var gtag = window.gtag || function () { window.dataLayer.push(arguments); };
       if (t.ga4) gtag('event', 'rygtjek_lead', { send_to: t.ga4 });
       if (t.ads) gtag('event', 'conversion', { send_to: t.ads });
-      if (typeof window.fbq === 'function') (t.meta || []).forEach(function (ev) { window.fbq('track', ev); });
+      if (typeof window.fbq === 'function') (t.meta || []).forEach(function (ev) {
+        if (eventIds[ev]) window.fbq('track', ev, {}, { eventID: eventIds[ev] });
+        else window.fbq('track', ev);
+      });
     } catch (err) { /* tracking må aldrig stoppe bookingen */ }
   }
 
@@ -189,7 +195,7 @@
       .then(function (res) {
         // Nøglen til Pipedrive-dealen sendes med trin 2, så de ekstra oplysninger lander på samme deal
         booking.lead = (res && res.lead) || '';
-        if (endpoint) trackBooking();
+        if (endpoint) trackBooking(res && res.meta);
         $('#firstName').textContent = booking.navn.split(' ')[0];
         $('#thanksTlf').textContent = booking.telefon;
         showStep(2);

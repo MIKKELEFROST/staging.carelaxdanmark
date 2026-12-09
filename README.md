@@ -18,6 +18,10 @@ Statisk landingsside (HTML/CSS/JS). Indholdet følger Bilals "Rygtjek landingpag
 ## Tracking (kun på WordPress)
 - Kodestykket indlæser GTM-T3H8WGW, fordi temaet ellers indsætter den i `header.php`, som siden ikke bruger. GA4/Google Ads-sidevisninger og Meta PageView kommer fra plugins via `wp_head()`.
 - Når en booking er sendt (trin 1), sendes: GA4 `rygtjek_lead` (key event), Google Ads "OMN | Rygtjek-lead", Meta `Lead` + `CompleteRegistration` og `dataLayer`-hændelsen `rygtjek_lead`. Id'erne står som konstanter øverst i `wordpress/snippet-template.php`.
+- Meta Conversions API (server): når trin 1 er sendt, sender kodestykket `Lead` og `CompleteRegistration` direkte til pixel 851529825195919 med hashet telefon (+45), postnummer, land, fornavn/efternavn og external_id (hashet telefon) samt IP, user agent, `_fbp` og `_fbc`/fbclid. Browser og server bruger samme `eventID`, så Meta deduplikerer dem. Kaldet sker efter svaret til browseren, så formularen ikke bliver langsommere.
+  - Token: `CARELAX_RYGTJEK_META_TOKEN` (fra `meta_token` i `wordpress/secrets.local.json` ved lokal build). Er den tom, bruges tokenet fra pluginet "Facebook for WordPress" (`facebook_config`/`facebook_access_token`). Er der intet token, springes CAPI over. Tokenet må aldrig committes, fordi repoet er offentligt.
+  - Test: sæt `CARELAX_RYGTJEK_META_TEST_CODE` til koden fra Events Manager → Test events, send en booking med navn der starter med "TEST", og tjek at hændelserne kommer ind som "Server" og "Browser" og er deduplikeret. Tøm koden igen bagefter.
+  - E-mailen fra trin 2 sendes ikke til Meta (hændelserne er sendt, før den kendes).
 - Vercel-demoen sender ingen tracking.
 
 ## WordPress
